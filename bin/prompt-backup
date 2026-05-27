@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+set -euo pipefail
+
+PB_VERSION="0.3.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../lib"
+
+# shellcheck source=../lib/config.sh
+. "${LIB_DIR}/config.sh"
+# shellcheck source=../lib/retention.sh
+. "${LIB_DIR}/retention.sh"
+
+usage() {
+  cat <<'USAGE'
+prompt-backup - timestamped snapshots of prompt directories
+
+Usage: prompt-backup [options]
+
+Options:
+  -c, --config FILE   configuration file (default: config/prompt-backup.yml)
+  -n, --dry-run       print planned archives without writing them
+  -l, --list          list existing archive folders and exit
+  -h, --help          show this help and exit
+  -V, --version       print the version and exit
+
+Exit codes:
+  0  success
+  1  runtime failure
+  2  usage error
+USAGE
+}
+
+log() {
+  printf '%s\n' "$*" >&2
+}
+
+expand_path() {
+  local path="$1"
+  case "$path" in
+    "~") printf '%s' "$HOME" ;;
+    "~/"*) printf '%s/%s' "$HOME" "${path#\~/}" ;;
+    *) printf '%s' "$path" ;;
+  esac
+}
+
+utc_stamp() {
+  date -u +%Y%m%dT%H%M%SZ
+}
+
+create_archive() {
+  local source="$1" root="$2" name="$3"
+  local target="${root}/${name}"
+  mkdir -p "$target"
+  tar -czf "${target}/$(basename "$source").tar.gz" \
+    -C "$(dirname "$source")" "$(basename "$source")"
+}
+
+run_backup() {
+  local config="$1" dry_run="$2"
+  local root name created=0 source
+  pb_config_load "$config"
+  root="$(expand_path "$PB_BACKUP_ROOT")"
+  name="$(utc_stamp)"
+  while IFS= read -r source; do
+    [ -n "$source" ] || continue
+    source="$(expand_path "$source")"
+    if [ ! -d "$source" ]; then
+      log "skipping missing directory: $source"
+      continue
+    fi
+    if [ "$dry_run" -eq 1 ]; then
+      printf 'would archive %s -> %s/%s\n' "$source" "$root" "$name"
+      continue
+    fi
+    create_archive "$source" "$root" "$name"
+    created=$((created + 1))
+  done <<< "$PB_SOURCES"
+  if [ "$dry_run" -eq 0 ]; then
+    pb_prune "$root" "$PB_RETENTION_DAYS" "$PB_RETENTION_COUNT"
+    printf 'archived %d source(s) into %s/%s\n' "$created" "$root" "$name"
+  fi
+}
+
+main() {
+  local config="config/prompt-backup.yml"
+  local dry_run=0 list_only=0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -c|--config)
+        if [ "$#" -lt 2 ]; then
+          usage >&2
+          return 2
+        fi
+        config="$2"
+        shift 2
+        ;;
+      -n|--dry-run) dry_run=1; shift ;;
+      -l|--list) list_only=1; shift ;;
+      -h|--help) usage; return 0 ;;
+      -V|--version) printf '%s\n' "$PB_VERSION"; return 0 ;;
+      *)
+        log "unknown option: $1"
+        usage >&2
+        return 2
+        ;;
+    esac
+  done
+  if [ ! -f "$config" ]; then
+    log "config not found: $config"
+    return 2
+  fi
+  if [ "$list_only" -eq 1 ]; then
+    pb_config_load "$config"
+    pb_list_archives "$(expand_path "$PB_BACKUP_ROOT")"
+    return 0
+  fi
+  run_backup "$config" "$dry_run"
+}
+
+main "$@"
