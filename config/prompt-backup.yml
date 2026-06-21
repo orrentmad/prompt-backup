@@ -1,5 +1,6 @@
 # prompt-backup configuration
 # Each listed source is archived into its own tarball per run.
+# Paths beginning with ~ are expanded against $HOME at runtime.
 backup_root: ~/.local/share/prompt-backup
 retention_days: 30
 retention_count: 14
