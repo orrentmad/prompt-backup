@@ -48,6 +48,9 @@ touch -d '400 days ago' "$TMP/aged/20200101T000000Z"
 pb_prune_by_age "$TMP/aged" 90 >/dev/null
 assert_eq "age pruning" "0" "$(pb_list_archives "$TMP/aged" | wc -l | tr -d ' ')"
 
+pb_list_archives "$TMP/absent" > "$TMP/absent.txt"
+assert_eq "missing root lists nothing" "0" "$(wc -l < "$TMP/absent.txt" | tr -d ' ')"
+
 if [ "$failures" -ne 0 ]; then
   printf '%d assertion(s) failed\n' "$failures" >&2
   exit 1
